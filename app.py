@@ -3,6 +3,7 @@ import joblib
 import pandas as pd
 import plotly.express as px
 from pathlib import Path
+import re
 
 # Page configuration
 st.set_page_config(
@@ -38,9 +39,9 @@ if page == "Home":
     who are likely to discontinue a service.
 
     **Key Features**
-    - Customer churn prediction
-    - Churn probability estimation
-    - Data-driven customer retention insights
+- Customer churn prediction
+- Churn probability estimation
+- Data-driven customer retention insights
     """)
 
 # Executive Dashboard
@@ -187,7 +188,7 @@ elif page == "Executive Dashboard":
         payment_churn["Churn_Rate"] = (
             payment_churn["Churned_Customers"]
             / payment_churn["Total_Customers"].replace(0, 1)
-            * 100
+- 100
         )
 
         payment_churn = payment_churn.sort_values(
@@ -346,7 +347,7 @@ elif page == "Executive Dashboard":
                 contract_churn["Churn_Rate"] = (
                     contract_churn["Churned_Customers"]
                     / contract_churn["Total_Customers"].replace(0, 1)
-                    * 100
+- 100
                 )
 
                 fig2 = px.bar(
@@ -426,7 +427,7 @@ elif page == "Executive Dashboard":
                 tenure_churn["Churn_Rate"] = (
                     tenure_churn["Churned_Customers"]
                     / tenure_churn["Total_Customers"].replace(0, 1)
-                    * 100
+- 100
                 )
 
                 # Create tenure chart
@@ -658,6 +659,53 @@ elif page == "Batch Prediction":
         "PaymentMethod", "MonthlyCharges", "TotalCharges"
     ]
 
+    default_values = {
+        "gender": "Female",
+        "SeniorCitizen": 0,
+        "Partner": "No",
+        "Dependents": "No",
+        "tenure": 12,
+        "PhoneService": "Yes",
+        "MultipleLines": "No",
+        "InternetService": "DSL",
+        "OnlineSecurity": "No",
+        "OnlineBackup": "No",
+        "DeviceProtection": "No",
+        "TechSupport": "No",
+        "StreamingTV": "No",
+        "StreamingMovies": "No",
+        "Contract": "Month-to-month",
+        "PaperlessBilling": "Yes",
+        "PaymentMethod": "Electronic check",
+        "MonthlyCharges": 70.0,
+        "TotalCharges": 0.0
+    }
+
+    column_aliases = {
+        "gender": ["gender", "sex", "customer_gender"],
+        "SeniorCitizen": ["seniorcitizen", "senior_citizen", "senior", "issenior", "is_senior"],
+        "Partner": ["partner", "married", "has_partner", "spouse"],
+        "Dependents": ["dependents", "dependent", "has_dependents", "children"],
+        "tenure": ["tenure", "tenure_months", "months", "month", "account_age", "customer_tenure", "length_of_service"],
+        "PhoneService": ["phoneservice", "phone_service", "phone", "has_phone"],
+        "MultipleLines": ["multiplelines", "multiple_lines", "multi_line", "multilines"],
+        "InternetService": ["internetservice", "internet_service", "internet", "internet_type", "plan_type"],
+        "OnlineSecurity": ["onlinesecurity", "online_security", "security"],
+        "OnlineBackup": ["onlinebackup", "online_backup", "backup"],
+        "DeviceProtection": ["deviceprotection", "device_protection", "protection"],
+        "TechSupport": ["techsupport", "tech_support", "support"],
+        "StreamingTV": ["streamingtv", "streaming_tv", "tv"],
+        "StreamingMovies": ["streamingmovies", "streaming_movies", "movies"],
+        "Contract": ["contract", "contract_type", "contract_term", "billing_cycle", "subscription_type"],
+        "PaperlessBilling": ["paperlessbilling", "paperless_billing", "ebilling", "paperless"],
+        "PaymentMethod": ["paymentmethod", "payment_method", "payment", "payment_type"],
+        "MonthlyCharges": ["monthlycharges", "monthly_charges", "monthly_bill", "monthly_charge", "monthly_fee", "monthly_spend", "charges"],
+        "TotalCharges": ["totalcharges", "total_charges", "total_bill", "total_charge", "total_spend", "lifetime_spend"]
+    }
+
+    def _norm_name(col_name):
+        return re.sub(r"[^a-z0-9]", "", str(col_name).strip().lower())
+
     uploaded_file = st.file_uploader(
         "Upload Customer CSV File",
         type=["csv"],
@@ -679,23 +727,7 @@ elif page == "Batch Prediction":
         try:
             batch_df = pd.read_csv(uploaded_file)
 
-            # Validate required columns
-            missing_columns = [
-                col for col in required_columns
-                if col not in batch_df.columns
-            ]
-
-            if missing_columns:
-                st.error(
-                    "Missing required columns: "
-                    + ", ".join(missing_columns)
-                )
-                st.info(
-                    "Please upload a CSV file containing all "
-                    "required customer features."
-                )
-
-            elif batch_df.empty:
+            if batch_df.empty:
                 st.error("The uploaded CSV file contains no customer records.")
 
             else:
@@ -704,69 +736,132 @@ elif page == "Batch Prediction":
                     f"Total records: {len(batch_df):,}"
                 )
 
+                norm_to_actual = {}
+                for c in batch_df.columns:
+                    norm_to_actual.setdefault(_norm_name(c), c)
+
+                auto_map = {}
+                used_cols = set()
+                for req_col in required_columns:
+                    candidates = [_norm_name(req_col)] + [
+                        _norm_name(a) for a in column_aliases.get(req_col, [])
+                    ]
+                    matched = None
+                    for cand in candidates:
+                        actual = norm_to_actual.get(cand)
+                        if actual is not None and actual not in used_cols:
+                            matched = actual
+                            used_cols.add(actual)
+                            break
+                    auto_map[req_col] = matched
+
+                missing_columns = [
+                    col for col, src in auto_map.items() if src is None
+                ]
+
+                final_map = dict(auto_map)
+                if missing_columns:
+                    st.warning(
+                        "Unmatched or missing columns detected: "
+                        + ", ".join(missing_columns)
+                        + ". Map them below or leave as [Use Default] to fill automatically."
+                    )
+                    with st.expander("Map Columns / Use Defaults", expanded=True):
+                        options = ["[Use Default]"] + list(batch_df.columns)
+                        for req_col in required_columns:
+                            current_src = auto_map.get(req_col)
+                            default_idx = options.index(current_src) if current_src in options else 0
+                            selected = st.selectbox(
+                                f"{req_col}",
+                                options=options,
+                                index=default_idx,
+                                key=f"batch_map_{req_col}_{file_signature}"
+                            )
+                            final_map[req_col] = None if selected == "[Use Default]" else selected
+
                 st.subheader("Uploaded Data")
                 st.dataframe(batch_df, width="stretch")
 
                 if st.button("Predict Churn", type="primary"):
-                    prediction_df = batch_df.drop(
-                        columns=["customerID", "Churn"],
-                        errors="ignore"
-                    ).copy()
+                    prediction_df = pd.DataFrame(index=batch_df.index)
 
-                    numeric_columns = [
-                        "SeniorCitizen",
-                        "tenure",
-                        "MonthlyCharges",
-                        "TotalCharges"
-                    ]
+                    for req_col in required_columns:
+                        src_col = final_map.get(req_col)
+                        if src_col and src_col in batch_df.columns:
+                            prediction_df[req_col] = batch_df[src_col]
+                        else:
+                            prediction_df[req_col] = default_values[req_col]
 
-                    invalid_data = False
-
-                    for col in numeric_columns:
-                        prediction_df[col] = pd.to_numeric(
-                            prediction_df[col],
+                    for num_col in ["SeniorCitizen", "tenure", "MonthlyCharges"]:
+                        prediction_df[num_col] = pd.to_numeric(
+                            prediction_df[num_col],
                             errors="coerce"
-                        )
+                        ).fillna(default_values[num_col])
 
-                        if prediction_df[col].isnull().any():
-                            st.error(
-                                f"Invalid or missing values in '{col}'. "
-                                "Please correct the CSV file."
+                    prediction_df["SeniorCitizen"] = (
+                        prediction_df["SeniorCitizen"].round().astype(int).clip(0, 1)
+                    )
+                    prediction_df["tenure"] = prediction_df["tenure"].clip(lower=0)
+                    prediction_df["MonthlyCharges"] = prediction_df["MonthlyCharges"].clip(lower=0.0)
+
+                    prediction_df["TotalCharges"] = pd.to_numeric(
+                        prediction_df["TotalCharges"],
+                        errors="coerce"
+                    )
+                    fallback_total = (
+                        prediction_df["tenure"] * prediction_df["MonthlyCharges"]
+                    ).round(2)
+                    prediction_df["TotalCharges"] = (
+                        prediction_df["TotalCharges"].fillna(fallback_total).clip(lower=0.0)
+                    )
+
+                    for cat_col in required_columns:
+                        if cat_col not in ["SeniorCitizen", "tenure", "MonthlyCharges", "TotalCharges"]:
+                            prediction_df[cat_col] = (
+                                prediction_df[cat_col]
+                                .fillna(default_values[cat_col])
+                                .astype(str)
+                                .str.strip()
+                                .replace("", default_values[cat_col])
                             )
-                            invalid_data = True
 
-                    if not invalid_data:
-                        try:
-                            predictions = model.predict(prediction_df)
-                            probabilities = model.predict_proba(
-                                prediction_df
-                            )[:, 1]
+                    expected_cols = list(getattr(model, "feature_names_in_", required_columns))
+                    for col in expected_cols:
+                        if col not in prediction_df.columns:
+                            prediction_df[col] = default_values.get(col, 0)
+                    prediction_df = prediction_df[expected_cols]
 
-                            results = batch_df.copy()
+                    try:
+                        predictions = model.predict(prediction_df)
+                        probabilities = model.predict_proba(
+                            prediction_df
+                        )[:, 1]
 
-                            results["Churn Prediction"] = [
-                                "Yes" if pred == 1 else "No"
-                                for pred in predictions
-                            ]
+                        results = batch_df.copy()
 
-                            results["Churn Probability (%)"] = (
-                                probabilities * 100
-                            ).round(2)
+                        results["Churn Prediction"] = [
+                            "Yes" if pred == 1 else "No"
+                            for pred in predictions
+                        ]
 
-                            results["Risk Level"] = [
-                                "High" if prob >= 0.70
-                                else "Medium" if prob >= 0.40
-                                else "Low"
-                                for prob in probabilities
-                            ]
+                        results["Churn Probability (%)"] = (
+                            probabilities * 100
+                        ).round(2)
 
-                            st.session_state["batch_results"] = results
-                            st.session_state["batch_predictions_ready"] = True
+                        results["Risk Level"] = [
+                            "High" if prob >= 0.70
+                            else "Medium" if prob >= 0.40
+                            else "Low"
+                            for prob in probabilities
+                        ]
 
-                        except Exception as e:
-                            st.session_state["batch_predictions_ready"] = False
-                            st.session_state.pop("batch_results", None)
-                            st.error(f"Prediction failed: {e}")
+                        st.session_state["batch_results"] = results
+                        st.session_state["batch_predictions_ready"] = True
+
+                    except Exception as e:
+                        st.session_state["batch_predictions_ready"] = False
+                        st.session_state.pop("batch_results", None)
+                        st.error(f"Prediction failed: {e}")
 
                 # Display results only after successful prediction
                 if st.session_state.get("batch_predictions_ready", False):
